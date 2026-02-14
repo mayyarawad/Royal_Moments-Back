@@ -3,6 +3,23 @@ const {
   signIn,
   register,
   getAllUsers,
+  UpdateUser,
+  DeleteUser,
+  getUserRoles,
+  ResetPassword,
+  getUserById,
+  UpdateCustomer,
+  UpdateCustomerPassword,
+  createReservation,
+  itemReservation,
+  getAllReservationsWithItem,
+  getCustomerReservation,
+  AddUserRole,
+  UserRoleStatus,
+  GetAllUserRoles,
+  getAllReservationForAdmin,
+  UpdateReservationStatus,
+  UpdateUserAdmin,
 } = require("../Controllers/userController");
 const {
   AddLounge,
@@ -14,6 +31,30 @@ const {
   DeleteLoungeImage,
   UpdateLoungeImage,
   AddLoungeImage,
+  ShowLounge360,
+  Get3Lounges,
+  Get3WeddingDresses,
+  Get3WeddingSuits,
+  Get3Flowers,
+  Get3HairModels,
+  GetLoungeById,
+  GetLounge360ById,
+  GetCarById,
+  GetAccessoryById,
+  GetShoeById,
+  GetDressById,
+  GetWeddingDressById,
+  GetWeddingSuitById,
+  GetFlowerById,
+  GetHairModelById,
+  GetLounges,
+  GetWeddingDresses,
+  GetWeddingSuits,
+  GetFlowers,
+  GetHairModels,
+  GetServiceCenters,
+  GetServiceCenterById,
+  GetLogID1,
 } = require("../Controllers/LoungeController");
 const {
   AddCenterType,
@@ -29,6 +70,7 @@ const {
   DeleteServiceCenterImage,
   UpdateServiceCenterImage,
   ShowServiceCenterImage,
+  GetLogID2,
 } = require("../Controllers/CenterController");
 const {
   AddCar,
@@ -103,14 +145,44 @@ const {
   DeleteDress,
   ShowDressToServiceCenter,
   ShowDress,
+  Get3Cars,
+  Get3Accessories,
+  Get3Shoes,
+  Get3Dresses,
+  GetCars,
+  GetAccessories,
+  GetShoes,
+  GetDresses,
+  GetCarsByCenterId,
+  GetSalonsByCenterId,
+  GetAccessoriesByCenterId,
+  GetShoesByCenterId,
+  GetDressesByCenterId,
+  GetWeddingDressesByCenterId,
+  GetWeddingSuitsByCenterId,
+  GetFlowersByCenterId,
+  GetLogID,
 } = require("../Controllers/ServiceController");
 
 const router = express.Router();
 
+router.post("/log/:id", GetLogID);
+router.post("/log1/:id", GetLogID1);
+router.post("/log2/:id", GetLogID2);
+
 // User Registration Route
+
 router.post("/signin", signIn);
 router.get("/getUsers", getAllUsers);
 router.post("/register", register);
+router.get("/getUserRoles", getUserRoles);
+router.put("/UpdateUser/:id", UpdateUser);
+router.put("/UpdateUserAdmin/:id", UpdateUserAdmin);
+router.put("/UpdateCustomer/:id", UpdateCustomer);
+router.put("/UpdateCustomerPassword/:id", UpdateCustomerPassword);
+router.delete("/DeleteUser/:id", DeleteUser);
+router.delete("/ResetPassword/:id", ResetPassword);
+router.get("/getUserById/:id", getUserById);
 
 // Lounge Management Route
 router.post("/AddLounge", AddLounge);
@@ -119,14 +191,33 @@ router.put("/DeleteLounge/:loungeID", InActiveLounge);
 router.get("/SelectAllLounge", SelectAllLounge);
 router.get(
   "/SelectAllLoungeToServiceAdmin/:adminID",
-  SelectAllLoungeToServiceAdmin
+  SelectAllLoungeToServiceAdmin,
 );
+
+// Reservation
+
+router.get(
+  "/getAllReservationsWithItem/:id/:table",
+  getAllReservationsWithItem,
+);
+router.post("/createReservation", createReservation);
+router.post("/itemReservation/:table", itemReservation);
+router.get("/getCustomerReservation/:id", getCustomerReservation);
+router.get("/getAllReservationForAdmin", getAllReservationForAdmin);
+router.put("/UpdateReservationStatus/:id", UpdateReservationStatus);
+
+// Role Routes
+
+router.get("/GetAllUserRoles", GetAllUserRoles);
+router.post("/AddUserRole", AddUserRole);
+router.put("/UserRoleStatus/:id", UserRoleStatus);
 
 //Lounge Image Management Route
 router.post("/AddLoungeImage", AddLoungeImage);
 router.put("/UpdateLoungeImage/:imageID", UpdateLoungeImage);
 router.delete("/DeleteLoungeImage/:imageID", DeleteLoungeImage);
 router.get("/ShowLoungeImage/:loungeID", ShowLoungeImage);
+router.get("/ShowLounge360/:loungeID", ShowLounge360);
 
 //Center Type Management Route
 router.post("/AddCenterType", AddCenterType);
@@ -141,7 +232,7 @@ router.put("/DeleteServiceCenter/:centerID", InactiveServiceCenter);
 router.get("/SelectAllServiceCenter", SelectAllServiceCenter);
 router.get(
   "/SelectAllServiceCenterToServiceAdmin/:adminID",
-  SelectAllServiceCenterToServiceAdmin
+  SelectAllServiceCenterToServiceAdmin,
 );
 
 //Service Center Image Management Route
@@ -170,7 +261,7 @@ router.delete("/DeleteFlower/:flowerID", DeleteFlower);
 router.get("/ShowAllFlower", ShowAllFlower);
 router.get(
   "/ShowAllFlowerToServiceCenter/:centerID",
-  ShowAllFlowerToServiceCenter
+  ShowAllFlowerToServiceCenter,
 );
 
 //Flower Image Management Route
@@ -186,7 +277,7 @@ router.delete("/DeleteHairModels/:hairID", DeleteHairModels);
 router.get("/ShowHairModels", ShowHairModels);
 router.get(
   "/ShowHairModelsToServiceCenter/:centerID",
-  ShowHairModelsToServiceCenter
+  ShowHairModelsToServiceCenter,
 );
 
 //Hair Models Image Management Route
@@ -202,7 +293,7 @@ router.delete("/DeleteShoes/:shoeID", DeleteShoes);
 router.get("/ShowAllShoes", ShowAllShoes);
 router.get(
   "/ShowAllShoesToServiceCenter/:centerID",
-  ShowAllShoesToServiceCenter
+  ShowAllShoesToServiceCenter,
 );
 
 //Shoes Image Management Route
@@ -218,7 +309,7 @@ router.delete("/DeleteAccessories/:accessoryID", DeleteAccessories);
 router.get("/ShowAccessories", ShowAccessories);
 router.get(
   "/ShowAccessoriesToServiceCenter/:CenterID",
-  ShowAccessoriesToServiceCenter
+  ShowAccessoriesToServiceCenter,
 );
 
 //Accessories Image Management Route
@@ -247,7 +338,7 @@ router.delete("/DeleteWeddingDress/:dressID", DeleteWeddingDress);
 router.get("/ShowWeddingDress", ShowWeddingDress);
 router.get(
   "/ShowWeddingDressToServiceCenter/:centerID",
-  ShowWeddingDressToServiceCenter
+  ShowWeddingDressToServiceCenter,
 );
 
 //Wedding Dress Image Management Route
@@ -263,13 +354,63 @@ router.delete("/DeleteWeddingSuit/:suitID", DeleteWeddingSuit);
 router.get("/ShowWeddingSuit", ShowWeddingSuit);
 router.get(
   "/ShowWeddingSuitToServiceCenter/:centerID",
-  ShowWeddingSuitToServiceCenter
+  ShowWeddingSuitToServiceCenter,
 );
 
 //Wedding Suit Image Management Route
 router.post("/AddWeddingSuitImage", AddWeddingSuitImage);
 router.put("/UpdateWeddingSuitImage/:imageID", UpdateWeddingSuitImage);
 router.delete("/DeleteWeddingSuitImage/:imageID", DeleteWeddingSuitImage);
-router.get("/ShowWeddingSuitImage/:DressID", ShowWeddingSuitImage);
+router.get("/ShowWeddingSuitImage/:SuitID", ShowWeddingSuitImage);
+
+// Home page route
+
+router.get("/Get3Lounges", Get3Lounges);
+router.get("/Get3Cars", Get3Cars);
+router.get("/Get3Accessories", Get3Accessories);
+router.get("/Get3Shoes", Get3Shoes);
+router.get("/Get3Dresses", Get3Dresses);
+router.get("/Get3WeddingDresses", Get3WeddingDresses);
+router.get("/Get3WeddingSuits", Get3WeddingSuits);
+router.get("/Get3Flowers", Get3Flowers);
+router.get("/Get3HairModels", Get3HairModels);
+router.get("/GetLoungeById/:id", GetLoungeById);
+router.get("/GetServiceCenterById/:id", GetServiceCenterById);
+router.get("/lounge360/:id", GetLounge360ById);
+router.get("/GetCarById/:id", GetCarById);
+router.get("/GetAccessoryById/:id", GetAccessoryById);
+router.get("/GetShoeById/:id", GetShoeById);
+router.get("/GetDressById/:id", GetDressById);
+router.get("/GetWeddingDressById/:id", GetWeddingDressById);
+router.get("/GetWeddingSuitById/:id", GetWeddingSuitById);
+router.get("/GetFlowerById/:id", GetFlowerById);
+router.get("/GetHairModelById/:id", GetHairModelById);
+
+// Full page for every single item
+
+router.get("/GetCars", GetCars);
+router.get("/GetAccessories", GetAccessories);
+router.get("/GetShoes", GetShoes);
+router.get("/GetDresses", GetDresses);
+router.get("/GetLounges", GetLounges);
+router.get("/GetServiceCenters", GetServiceCenters);
+router.get("/GetWeddingDresses", GetWeddingDresses);
+router.get("/GetWeddingSuits", GetWeddingSuits);
+router.get("/GetFlowers", GetFlowers);
+router.get("/GetHairModels", GetHairModels);
+
+// Full Service Center Items Page
+
+router.get("/GetCarsByCenterId/:centerID", GetCarsByCenterId);
+router.get("/GetSalonsByCenterId/:centerID", GetSalonsByCenterId);
+router.get("/GetAccessoriesByCenterId/:centerID", GetAccessoriesByCenterId);
+router.get("/GetShoesByCenterId/:centerID", GetShoesByCenterId);
+router.get("/GetDressesByCenterId/:centerID", GetDressesByCenterId);
+router.get(
+  "/GetWeddingDressesByCenterId/:centerID",
+  GetWeddingDressesByCenterId,
+);
+router.get("/GetWeddingSuitsByCenterId/:centerID", GetWeddingSuitsByCenterId);
+router.get("/GetFlowersByCenterId/:centerID", GetFlowersByCenterId);
 
 module.exports = router;

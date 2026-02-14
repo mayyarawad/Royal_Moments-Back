@@ -1,6 +1,13 @@
 const sql = require("mssql");
 const { connectDB } = require("../DB");
 
+let Log_ID;
+async function GetLogID(req, res){
+  const {id}=req.params;
+  Log_ID=id;
+  res.json("Success")
+}
+
 // إضافة سيارة جديدة
 async function AddCar(req, res) {
   const { Name, Number, Color, Price, Center_ID } = req.body;
@@ -8,18 +15,39 @@ async function AddCar(req, res) {
   try {
     const pool = await connectDB();
 
-    await pool
+    // إدراج السيارة وإرجاع الـ ID المضاف
+    const result = await pool
       .request()
       .input("Name", sql.VarChar, Name)
       .input("Number", sql.VarChar, Number)
       .input("Color", sql.VarChar, Color)
       .input("Price", sql.Money, Price)
       .input("Center_ID", sql.Int, Center_ID).query(`
-                INSERT INTO Cars (Name, Number, Color, Price, Center_ID)
-                VALUES (@Name, @Number, @Color, @Price, @Center_ID)
-            `);
+        INSERT INTO Cars (Name, Number, Color, Price, Center_ID)
+        OUTPUT INSERTED.ID, INSERTED.Name, INSERTED.Number, INSERTED.Color, INSERTED.Price, INSERTED.Center_ID
+        VALUES (@Name, @Number, @Color, @Price, @Center_ID)
+      `);
 
-    res.send("✔ تم إضافة السيارة بنجاح");
+    // النتيجة ستكون موجودة في result.recordset[0]
+    const addedCar = result.recordset[0];
+
+    res.json({
+      message: "✔ تم إضافة السيارة بنجاح",
+      car: addedCar, // ترجع السيارة المضافة كاملة
+    });
+
+     await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Insert")
+      .input("Message", sql.Text, `Insert Cars` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "AddCar API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء إضافة السيارة");
@@ -55,6 +83,19 @@ async function UpdateCar(req, res) {
       return res.status(404).send("❌ لم يتم العثور على السيارة");
 
     res.send("✔ تم تعديل السيارة بنجاح");
+
+     await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Update")
+      .input("Message", sql.Text, `Update Cars` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "UpdateCar API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء تعديل بيانات السيارة");
@@ -69,17 +110,31 @@ async function DeleteCar(req, res) {
     const pool = await connectDB();
 
     const result = await pool.request().input("ID", sql.Int, carID).query(`
-                DELETE FROM Cars
-                WHERE ID = @ID
-            `);
+        UPDATE Cars
+        SET status = 0
+        WHERE ID = @ID
+      `);
 
     if (result.rowsAffected[0] === 0)
       return res.status(404).send("❌ السيارة غير موجودة");
 
-    res.send("✔ تم حذف السيارة");
+    res.send("✔ تم تعطيل السيارة (status = 0)");
+
+     await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Delete")
+      .input("Message", sql.Text, `Delete Cars` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "DeleteCar API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
-    res.status(500).send("❌ خطأ أثناء حذف السيارة");
+    res.status(500).send("❌ خطأ أثناء تحديث حالة السيارة");
   }
 }
 
@@ -89,23 +144,38 @@ async function ShowALLCar(req, res) {
     const pool = await connectDB();
 
     const result = await pool.request().query(`
-            SELECT 
-                C.ID,
-                C.Name,
-                C.Number,
-                C.Color,
-                C.Price,
+      SELECT 
+        C.ID,
+        C.Name,
+        C.[Number],
+        C.Color,
+        C.Price,
+        SC.Name AS Center_ID
+      FROM Cars C
+      LEFT JOIN Services_Centers SC ON C.Center_ID = SC.ID
+      WHERE C.Status = 1
+    `);
 
-                SC.Name AS Center_Name,
+    res.status(200).json(result.recordset);
 
-            FROM Cars C
-            LEFT JOIN Service_Center SC ON C.Center_ID = SC.ID
-        `);
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select All Cars` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowALLCar API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
 
-    res.json(result.recordset);
   } catch (err) {
-    console.error(err);
-    res.status(500).send("❌ خطأ أثناء جلب السيارات");
+    console.error("SQL ERROR 🔥:", err);
+    res.status(500).json({
+      message: "❌ خطأ أثناء جلب السيارات",
+      error: err.message,
+    });
   }
 }
 
@@ -131,6 +201,19 @@ async function ShowALLCarToServiceCenter(req, res) {
             `);
 
     res.json(result.recordset);
+
+     await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Show ALL Car To Service Center` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowALLCarToServiceCenter API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء جلب سيارات الأدمن");
@@ -153,6 +236,19 @@ async function AddCarImage(req, res) {
             `);
 
     res.send("✔ تم إضافة صورة السيارة بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Add")
+      .input("Message", sql.Text, `Add Car Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "AddCarImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء إضافة الصورة");
@@ -184,6 +280,19 @@ async function UpdateCarImage(req, res) {
       return res.status(404).send("❌ الصورة غير موجودة");
 
     res.send("✔ تم تعديل الصورة بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Update")
+      .input("Message", sql.Text, `Update Car Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "UpdateCarImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء تعديل الصورة");
@@ -198,14 +307,28 @@ async function DeleteCarImage(req, res) {
     const pool = await connectDB();
 
     const result = await pool.request().input("ID", sql.Int, imageID).query(`
-                DELETE FROM Service_Images
-                WHERE ID = @ID AND Service_Type = 'Car'
+                UPDATE Cars_Images
+                SET Status = 0
+                WHERE ID = @ID;
             `);
 
     if (result.rowsAffected[0] === 0)
       return res.status(404).send("❌ الصورة غير موجودة");
 
     res.send("✔ تم حذف صورة السيارة بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Delete")
+      .input("Message", sql.Text, `Delete Car Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "DeleteCarImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء حذف الصورة");
@@ -219,19 +342,36 @@ async function ShowCarImage(req, res) {
   try {
     const pool = await connectDB();
 
-    const result = await pool.request().input("CarID", sql.Int, carID).query(`
-                SELECT 
-                    ID,
-                    Src_Image,
-                    Service_Type,
-                    Service_ID
-                FROM Service_Images
-                WHERE Service_ID = @CarID AND Service_Type = 'Car'
-            `);
+    const result = await pool.request().input("Car_ID", sql.Int, carID).query(`
+        SELECT Src_Image ,ID
+        FROM Cars_Images
+        WHERE Car_ID = @Car_ID AND Status = 1
+      `);
 
-    res.json(result.recordset);
+    const images = result.recordset.flatMap((row) => {
+      try {
+        return { Path: JSON.parse(row.Src_Image), ID: row.ID };
+      } catch (e) {
+        return [];
+      }
+    });
+
+    res.status(200).json(images);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Car Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowCarImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
-    console.error(err);
+    console.error("🔥 IMAGE SQL ERROR:", err);
     res.status(500).send("❌ حدث خطأ أثناء جلب صور السيارة");
   }
 }
@@ -243,21 +383,40 @@ async function AddFlower(req, res) {
   try {
     const pool = await connectDB();
 
-    await pool
+    const result = await pool
       .request()
-      .input("Name", sql.VarChar, Name)
-      .input("Type", sql.VarChar, Type)
-      .input("Color", sql.VarChar, Color)
+      .input("Name", sql.VarChar(100), Name)
+      .input("Type", sql.VarChar(50), Type)
+      .input("Color", sql.VarChar(50), Color)
       .input("Price", sql.Money, Price)
       .input("Center_ID", sql.Int, Center_ID).query(`
-                INSERT INTO Flowers (Name, Type, Color, Price, Center_ID)
-                VALUES (@Name, @Type, @Color, @Price, @Center_ID)
-            `);
+        INSERT INTO Flowers (Name, Type, Color, Price, Center_ID)
+        OUTPUT INSERTED.*
+        VALUES (@Name, @Type, @Color, @Price, @Center_ID)
+      `);
 
-    res.send("✔ تم إضافة الباقة بنجاح");
+    res.status(201).json({
+      message: "✔ تم إضافة الباقة بنجاح",
+      flower: result.recordset[0],
+    });
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Insert")
+      .input("Message", sql.Text, `Add Flowers` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "AddFlowers API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
-    console.error(err);
-    res.status(500).send("❌ خطأ أثناء إضافة الباقة");
+    console.error("AddFlower Error:", err);
+    res.status(500).json({
+      message: "❌ خطأ أثناء إضافة الباقة",
+    });
   }
 }
 
@@ -290,6 +449,19 @@ async function UpdateFlower(req, res) {
       return res.status(404).send("❌ الباقة غير موجودة");
 
     res.send("✔ تم تعديل الباقة بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Update")
+      .input("Message", sql.Text, `Update Flowers` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "UpdateFlower API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء تعديل الباقة");
@@ -298,23 +470,45 @@ async function UpdateFlower(req, res) {
 
 //حذف باقي ورود
 async function DeleteFlower(req, res) {
-  const flowerID = req.params.flowerID;
+  const { flowerID } = req.params;
+  console.log(flowerID);
 
   try {
     const pool = await connectDB();
 
     const result = await pool.request().input("ID", sql.Int, flowerID).query(`
-                DELETE FROM Flowers
-                WHERE ID = @ID
-            `);
+        UPDATE Flowers
+        SET Status = 0
+        WHERE ID = @ID AND Status = 1
+      `);
 
-    if (result.rowsAffected[0] === 0)
-      return res.status(404).send("❌ الباقة غير موجودة");
+    if (result.rowsAffected[0] === 0) {
+      return res.status(404).json({
+        message: "❌ الباقة غير موجودة أو محذوفة مسبقًا",
+      });
+    }
 
-    res.send("✔ تم حذف الباقة");
+    res.json({
+      message: "✔ تم حذف الباقة بنجاح",
+    });
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Delete")
+      .input("Message", sql.Text, `Delete Flowers` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "DeleteFlowers API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
-    console.error(err);
-    res.status(500).send("❌ خطأ أثناء حذف الباقة");
+    console.error("DeleteFlower Error:", err);
+    res.status(500).json({
+      message: "❌ خطأ أثناء حذف الباقة",
+    });
   }
 }
 
@@ -324,20 +518,31 @@ async function ShowAllFlower(req, res) {
     const pool = await connectDB();
 
     const result = await pool.request().query(`
-            SELECT 
-                F.ID,
-                F.Name,
-                F.Type,
-                F.Color,
-                F.Price,
-
-                SC.Name AS Center_Name,
-
-            FROM Flowers F
-            LEFT JOIN Service_Center SC ON F.Center_ID = SC.ID
-        `);
+      SELECT 
+          F.ID,
+          F.Name,
+          F.Type,
+          F.Color,
+          F.Price,
+          SC.Name AS Center_ID
+      FROM Flowers F
+      LEFT JOIN Services_Centers SC ON F.Center_ID = SC.ID
+      WHERE F.Status = 1
+    `);
 
     res.json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Show All Flowers` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowAllFlower API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء جلب الباقات");
@@ -369,6 +574,19 @@ async function ShowAllFlowerToServiceCenter(req, res) {
             `);
 
     res.json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Show All Flower To Service Center` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowAllFlowerToServiceCenter API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء جلب باقات الأدمن");
@@ -391,6 +609,19 @@ async function AddFlowerImage(req, res) {
             `);
 
     res.send("✔ تم إضافة صورة باقة بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Insert")
+      .input("Message", sql.Text, `Add Flower Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "AddFlowerImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء إضافة الصورة");
@@ -422,6 +653,19 @@ async function UpdateFlowerImage(req, res) {
       return res.status(404).send("❌ الصورة غير موجودة");
 
     res.send("✔ تم تعديل الصورة بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Update")
+      .input("Message", sql.Text, `Update Flower Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "UpdateFlowerImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء تعديل الصورة");
@@ -444,6 +688,19 @@ async function DeleteFlowerImage(req, res) {
       return res.status(404).send("❌ الصورة غير موجودة");
 
     res.send("✔ تم حذف صورة الباقة بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Delete")
+      .input("Message", sql.Text, `Delete Flower Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "DeleteFlowerImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء حذف الصورة");
@@ -457,18 +714,35 @@ async function ShowFlowerImage(req, res) {
   try {
     const pool = await connectDB();
 
-    const result = await pool.request().input("FlowerID", sql.Int, flowerID)
+    const result = await pool.request().input("Flower_ID", sql.Int, flowerID)
       .query(`
-                SELECT 
-                    ID,
-                    Src_Image,
-                    Service_Type,
-                    Service_ID
-                FROM Service_Images
-                WHERE Service_ID = @FlowerID AND Service_Type = 'Flower'
-            `);
+        SELECT Src_Image ,ID
+        FROM Flowers_Images
+        WHERE Flower_ID = @Flower_ID AND Status = 1
+      `);
 
-    res.json(result.recordset);
+    const images = result.recordset.flatMap((row) => {
+      try {
+        return { Path: JSON.parse(row.Src_Image), ID: row.ID };
+      } catch (e) {
+        return [];
+      }
+    });
+
+    res.json(images);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Flower Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowFlowerImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ حدث خطأ أثناء جلب صور الباقة");
@@ -477,21 +751,41 @@ async function ShowFlowerImage(req, res) {
 
 // إضافة تسريحة شعر جديدة
 async function AddHairModels(req, res) {
-  const { Type, Price, Center_ID } = req.body;
+  const { Name, Type, Price, Center_ID } = req.body;
 
   try {
     const pool = await connectDB();
 
-    await pool
+    const result = await pool
       .request()
+      .input("Name", sql.VarChar, Name)
       .input("Type", sql.VarChar, Type)
       .input("Price", sql.Int, Price)
       .input("Center_ID", sql.Int, Center_ID).query(`
-                INSERT INTO Hair_Models (Type, Price, Center_ID)
-                VALUES (@Type, @Price, @Center_ID)
+                INSERT INTO Hair_Models (Name ,Type, Price, Center_ID)
+                OUTPUT INSERTED.*
+                VALUES (@Name, @Type, @Price, @Center_ID)
             `);
 
-    res.send("✔ تم إضافة تسريحة الشعر بنجاح");
+    const addHair = result.recordset[0];
+
+    res.send({
+      message: "✔ تم إضافة التسريحة بنجاح",
+      hair: addHair,
+    });
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Insert")
+      .input("Message", sql.Text, `Add Hair Model` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "AddHairModel API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء إضافة التسريحة");
@@ -501,7 +795,7 @@ async function AddHairModels(req, res) {
 // تعديل تسريحة شعر
 async function UpdateHairModels(req, res) {
   const hairID = req.params.hairID;
-  const { Type, Price, Center_ID } = req.body;
+  const { Name, Type, Price, Center_ID } = req.body;
 
   try {
     const pool = await connectDB();
@@ -509,11 +803,13 @@ async function UpdateHairModels(req, res) {
     const result = await pool
       .request()
       .input("ID", sql.Int, hairID)
+      .input("Name", sql.VarChar, Name)
       .input("Type", sql.VarChar, Type)
       .input("Price", sql.Int, Price)
       .input("Center_ID", sql.Int, Center_ID).query(`
                 UPDATE Hair_Models
                 SET 
+                    Name = @Name,
                     Type = @Type,
                     Price = @Price,
                     Center_ID = @Center_ID
@@ -524,6 +820,19 @@ async function UpdateHairModels(req, res) {
       return res.status(404).send("❌ لم يتم العثور على التسريحة");
 
     res.send("✔ تم تعديل التسريحة بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Update")
+      .input("Message", sql.Text, `Update Hair Model` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "UpdateHairModel API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء تعديل التسريحة");
@@ -538,7 +847,8 @@ async function DeleteHairModels(req, res) {
     const pool = await connectDB();
 
     const result = await pool.request().input("ID", sql.Int, hairID).query(`
-                DELETE FROM Hair_Models
+                UPDATE Hair_Models
+                SET Status = 0
                 WHERE ID = @ID
             `);
 
@@ -546,6 +856,19 @@ async function DeleteHairModels(req, res) {
       return res.status(404).send("❌ لم يتم العثور على التسريحة");
 
     res.send("✔ تم حذف التسريحة بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Delete")
+      .input("Message", sql.Text, `Delete Hair Model` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "DeleteHairModel API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء حذف التسريحة");
@@ -560,14 +883,29 @@ async function ShowHairModels(req, res) {
     const result = await pool.request().query(`
             SELECT 
                 H.ID,
+                H.Name,
                 H.Type,
                 H.Price,
-                SC.Name AS Center_Name
+                SC.Name AS Center_ID
             FROM Hair_Models H
-            LEFT JOIN Service_Center SC ON H.Center_ID = SC.ID
+            LEFT JOIN Services_Centers SC ON H.Center_ID = SC.ID
+            WHERE H.Status = 1
         `);
 
     res.json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Hair Model` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowHairModel API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء جلب تسريحات الشعر");
@@ -594,6 +932,19 @@ async function ShowHairModelsToServiceCenter(req, res) {
             `);
 
     res.json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Show Hair Models To Service Center` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowHairModelsToServiceCenter API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء جلب تسريحات الأدمن");
@@ -616,6 +967,19 @@ async function AddHairModelsImage(req, res) {
             `);
 
     res.send("✔ تم إضافة صورة التسريحة بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Insert")
+      .input("Message", sql.Text, `Insert Hair Models Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "AddHairModelsImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء إضافة الصورة");
@@ -647,6 +1011,19 @@ async function UpdateHairModelsImage(req, res) {
       return res.status(404).send("❌ الصورة غير موجودة");
 
     res.send("✔ تم تعديل الصورة بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Update")
+      .input("Message", sql.Text, `Update Hair Models Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "UpdateHairModelsImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء تعديل الصورة");
@@ -669,6 +1046,19 @@ async function DeleteHairModelsImage(req, res) {
       return res.status(404).send("❌ الصورة غير موجودة");
 
     res.send("✔ تم حذف صورة التسريحة بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Delete")
+      .input("Message", sql.Text, `Delete Hair Models Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "DeleteHairModelsImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء حذف الصورة");
@@ -685,16 +1075,33 @@ async function ShowHairModelsImage(req, res) {
     const result = await pool
       .request()
       .input("HairModelID", sql.Int, hairModelID).query(`
-                SELECT 
-                    ID,
-                    Src_Image,
-                    Service_Type,
-                    Service_ID
-                FROM Service_Images
-                WHERE Service_ID = @HairModelID AND Service_Type = 'Hair Model'
-            `);
+        SELECT Src_Image ,ID
+        FROM Hair_Models_Images
+        WHERE Hair_Model_ID = @HairModelID AND Status = 1
+      `);
 
-    res.json(result.recordset);
+    const images = result.recordset.flatMap((row) => {
+      try {
+        return { Path: JSON.parse(row.Src_Image), ID: row.ID };
+      } catch (e) {
+        return [];
+      }
+    });
+
+    res.status(200).json(images);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Hair Models Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowHairModelsImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ حدث خطأ أثناء جلب صور التسريحة");
@@ -708,7 +1115,7 @@ async function AddShoes(req, res) {
   try {
     const pool = await connectDB();
 
-    await pool
+    const result = await pool
       .request()
       .input("Type", sql.VarChar, Type)
       .input("Color", sql.VarChar, Color)
@@ -716,10 +1123,29 @@ async function AddShoes(req, res) {
       .input("Price", sql.Money, Price)
       .input("Center_ID", sql.Int, Center_ID).query(`
                 INSERT INTO Shoes (Type, Color, Size, Price, Center_ID)
+                 OUTPUT INSERTED.*
                 VALUES (@Type, @Color, @Size, @Price, @Center_ID)
             `);
 
-    res.send("✔ تم إضافة الحذاء بنجاح");
+    const addedShoes = result.recordset[0];
+
+    res.send({
+      message: "✔ تم إضافة الحذاء بنجاح",
+      shoes: addedShoes,
+    });
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Add")
+      .input("Message", sql.Text, `Add Shoes` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "AddShoes API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء إضافة الحذاء");
@@ -756,6 +1182,19 @@ async function UpdateShoes(req, res) {
       return res.status(404).send("❌ لم يتم العثور على الحذاء");
 
     res.send("✔ تم تعديل بيانات الحذاء بنجاح");
+    
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Update")
+      .input("Message", sql.Text, `Update Shoes` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "UpdateShoes API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء تعديل الحذاء");
@@ -778,6 +1217,19 @@ async function DeleteShoes(req, res) {
       return res.status(404).send("❌ لم يتم العثور على هذا الحذاء");
 
     res.send("✔ تم حذف الحذاء بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Delete")
+      .input("Message", sql.Text, `Delete Shoes` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "DeleteShoes API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء حذف الحذاء");
@@ -796,12 +1248,26 @@ async function ShowAllShoes(req, res) {
                     S.Color,
                     S.Size,
                     S.Price,
-                    SC.Name AS Center_Name
+                    SC.Name AS Center_ID
                 FROM Shoes S
-                LEFT JOIN Service_Center SC ON S.Center_ID = SC.ID
+                LEFT JOIN Services_Centers SC ON S.Center_ID = SC.ID
             `);
 
     res.json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Shoes` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowAllShoes API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء جلب بيانات الأحذية");
@@ -830,6 +1296,19 @@ async function ShowAllShoesToServiceCenter(req, res) {
             `);
 
     res.json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Show All Shoes To Service Center` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowAllShoesToServiceCenter API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء جلب الأحذية الخاصة بالأدمن");
@@ -852,6 +1331,19 @@ async function AddShoesImage(req, res) {
             `);
 
     res.send("✔ تم إضافة صورة الحذاء بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Add")
+      .input("Message", sql.Text, `Add Shoes Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "AddShoesImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء إضافة الصورة");
@@ -883,6 +1375,19 @@ async function UpdateShoesImage(req, res) {
       return res.status(404).send("❌ الصورة غير موجودة");
 
     res.send("✔ تم تعديل الصورة بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Update")
+      .input("Message", sql.Text, `Update Shoes Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "UpdateShoesImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء تعديل الصورة");
@@ -905,6 +1410,19 @@ async function DeleteShoesImage(req, res) {
       return res.status(404).send("❌ الصورة غير موجودة");
 
     res.send("✔ تم حذف صورة الحذاء بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Delete")
+      .input("Message", sql.Text, `Delete Shoes Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "DeleteShoesImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء حذف الصورة");
@@ -920,16 +1438,33 @@ async function ShowShoesImage(req, res) {
 
     const result = await pool.request().input("ShoesID", sql.Int, ShoesID)
       .query(`
-                SELECT 
-                    ID,
-                    Src_Image,
-                    Service_Type,
-                    Service_ID
-                FROM Service_Images
-                WHERE Service_ID = @ShoesID AND Service_Type = 'Shoes'
-            `);
+        SELECT Src_Image ,ID
+        FROM Shoes_Images
+        WHERE Shoes_ID = @ShoesID AND Status = 1
+      `);
 
-    res.json(result.recordset);
+    const images = result.recordset.flatMap((row) => {
+      try {
+        return { Path: JSON.parse(row.Src_Image), ID: row.ID };
+      } catch (e) {
+        return [];
+      }
+    });
+
+    res.status(200).json(images);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Shoes Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowShoesImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ حدث خطأ أثناء جلب صور الحذاء");
@@ -943,17 +1478,36 @@ async function AddAccessories(req, res) {
   try {
     const pool = await connectDB();
 
-    await pool
+    const result = await pool
       .request()
       .input("Type", sql.VarChar, Type)
       .input("Pieces", sql.VarChar, Pieces)
       .input("Price", sql.Money, Price)
       .input("Center_ID", sql.Int, Center_ID).query(`
                 INSERT INTO Accessories (Type, Pieces, Price, Center_ID)
+                OUTPUT INSERTED.*
                 VALUES (@Type, @Pieces, @Price, @Center_ID)
             `);
 
-    res.send("✔ تمت إضافة الإكسسوار بنجاح");
+    const addedAccessories = result.recordset[0];
+
+    res.send({
+      message: "✔ تمت إضافة الإكسسوار بنجاح",
+      accessories: addedAccessories,
+    });
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Add")
+      .input("Message", sql.Text, `Add Accessories` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "AddAccessories API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء إضافة الإكسسوار");
@@ -987,6 +1541,20 @@ async function UpdateAccessories(req, res) {
       return res.status(404).send("❌ الإكسسوار غير موجود");
 
     res.send("✔ تم تعديل الإكسسوار بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Update")
+      .input("Message", sql.Text, `Update Accessories` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "UpdateAccessories API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء تعديل الإكسسوار");
@@ -1002,7 +1570,8 @@ async function DeleteAccessories(req, res) {
 
     const result = await pool.request().input("ID", sql.Int, accessoryID)
       .query(`
-                DELETE FROM Accessories
+                UPDATE Accessories
+                SET Status = 0
                 WHERE ID = @ID
             `);
 
@@ -1010,6 +1579,19 @@ async function DeleteAccessories(req, res) {
       return res.status(404).send("❌ الإكسسوار غير موجود");
 
     res.send("✔ تم حذف الإكسسوار");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Delete")
+      .input("Message", sql.Text, `Delete Accessories` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "DeleteAccessories API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء حذف الإكسسوار");
@@ -1027,12 +1609,26 @@ async function ShowAccessories(req, res) {
                     A.Type,
                     A.Pieces,
                     A.Price,
-                    SC.Name AS Center_Name
+                    SC.Name AS Center_ID
                 FROM Accessories A
-                LEFT JOIN Service_Center SC ON A.Center_ID = SC.ID
+                LEFT JOIN Services_Centers SC ON A.Center_ID = SC.ID
+                WHERE A.Status = 1
             `);
 
     res.json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Show Accessories` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowAccessories API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء جلب الإكسسوارات");
@@ -1060,6 +1656,19 @@ async function ShowAccessoriesToServiceCenter(req, res) {
             `);
 
     res.json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Show Accessories To Service Center` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowAccessoriesToServiceCenter API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء جلب الإكسسوارات الخاصة بمركز");
@@ -1082,6 +1691,18 @@ async function AddAccessoriesImage(req, res) {
             `);
 
     res.send("✔ تم إضافة صورة الاكسسوار بنجاح");
+
+     await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Add")
+      .input("Message", sql.Text, `Add Accessories Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "AddAccessoriesImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء إضافة الصورة");
@@ -1113,6 +1734,19 @@ async function UpdateAccessoriesImage(req, res) {
       return res.status(404).send("❌ الصورة غير موجودة");
 
     res.send("✔ تم تعديل الصورة بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Update")
+      .input("Message", sql.Text, `Update Accessories Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "UpdateAccessoriesImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء تعديل الصورة");
@@ -1135,6 +1769,19 @@ async function DeleteAccessoriesImage(req, res) {
       return res.status(404).send("❌ الصورة غير موجودة");
 
     res.send("✔ تم حذف صورة الاكسسوار بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Delete")
+      .input("Message", sql.Text, `Delete Accessories Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "DeleteAccessoriesImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء حذف الصورة");
@@ -1151,16 +1798,33 @@ async function ShowAccessoriesImage(req, res) {
     const result = await pool
       .request()
       .input("AccessoriesID", sql.Int, AccessoriesID).query(`
-                SELECT 
-                    ID,
-                    Src_Image,
-                    Service_Type,
-                    Service_ID
-                FROM Service_Images
-                WHERE Service_ID = @AccessoriesID AND Service_Type = 'Accessories'
-            `);
+        SELECT Src_Image ,ID
+        FROM Accessories_Images
+        WHERE Accessory_ID = @AccessoriesID AND Status = 1
+      `);
 
-    res.json(result.recordset);
+    const images = result.recordset.flatMap((row) => {
+      try {
+        return { Path: JSON.parse(row.Src_Image), ID: row.ID };
+      } catch (e) {
+        return [];
+      }
+    });
+
+    res.status(200).json(images);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Accessories Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowAccessoriesImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ حدث خطأ أثناء جلب صور الاكسسوار");
@@ -1184,7 +1848,7 @@ async function AddDress(req, res) {
   try {
     const pool = await connectDB();
 
-    await pool
+    const result = await pool
       .request()
       .input("Fabric_Type", sql.VarChar, Fabric_Type)
       .input("Size", sql.Int, Size)
@@ -1198,13 +1862,33 @@ async function AddDress(req, res) {
                 INSERT INTO Dress (
                     Fabric_Type, Size, Rent, Buy, Rent_Price,
                     Buy_Price, Color, Length, Center_ID
-                ) VALUES (
+                ) 
+                OUTPUT INSERTED.*    
+                VALUES (
                     @Fabric_Type, @Size, @Rent, @Buy, @Rent_Price,
                     @Buy_Price, @Color, @Length, @Center_ID
                 )
             `);
 
-    res.send("✔ تم إضافة الفستان بنجاح");
+    const addDress = result.recordset[0];
+
+    res.send({
+      message: "✔ تم إضافة الفستان بنجاح",
+      dress: addDress,
+    });
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Add")
+      .input("Message", sql.Text, `Add Dress` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "AddDress API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء إضافة الفستان");
@@ -1259,6 +1943,19 @@ async function UpdateDress(req, res) {
       return res.status(404).send("❌ الفستان غير موجود");
 
     res.send("✔ تم تعديل الفستان بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Update")
+      .input("Message", sql.Text, `Update Dress` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "UpdateDress API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء تعديل الفستان");
@@ -1273,13 +1970,28 @@ async function DeleteDress(req, res) {
     const pool = await connectDB();
 
     const result = await pool.request().input("ID", sql.Int, dressID).query(`
-                DELETE FROM Dress WHERE ID = @ID
+                UPDATE Dress 
+                SET Status = 0 
+                WHERE ID = @ID
             `);
 
     if (result.rowsAffected[0] === 0)
       return res.status(404).send("❌ الفستان غير موجود");
 
     res.send("✔ تم حذف الفستان");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Delete")
+      .input("Message", sql.Text, `Delete Dress` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "DeleteDress API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء حذف الفستان");
@@ -1302,12 +2014,27 @@ async function ShowDress(req, res) {
                 D.Buy_Price,
                 D.Color,
                 D.Length,
+                D.Center_ID,
                 SC.Name AS Center_Name
             FROM Dress D
-            LEFT JOIN Service_Center SC ON D.Center_ID = SC.ID
+            LEFT JOIN Services_Centers SC ON D.Center_ID = SC.ID
+            WHERE D.Status = 1
         `);
 
     res.json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Show Dress` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowDress API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء جلب الفساتين");
@@ -1340,6 +2067,19 @@ async function ShowDressToServiceCenter(req, res) {
             `);
 
     res.json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Show Dress To Service Center` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowDressToServiceCenter API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء جلب فساتين المتجر");
@@ -1362,6 +2102,19 @@ async function AddDressImage(req, res) {
             `);
 
     res.send("✔ تم إضافة صورة فستان بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Add")
+      .input("Message", sql.Text, `Add Dress Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "Add Dress Image API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء إضافة الصورة");
@@ -1393,6 +2146,19 @@ async function UpdateDressImage(req, res) {
       return res.status(404).send("❌ الصورة غير موجودة");
 
     res.send("✔ تم تعديل الصورة بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Update")
+      .input("Message", sql.Text, `Update Dress Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "Update Dress Image API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء تعديل الصورة");
@@ -1415,6 +2181,19 @@ async function DeleteDressImage(req, res) {
       return res.status(404).send("❌ الصورة غير موجودة");
 
     res.send("✔ تم حذف صورة فستان بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Delete")
+      .input("Message", sql.Text, `Delete Dress Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "Delete Dress Image API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء حذف الصورة");
@@ -1430,16 +2209,33 @@ async function ShowDressImage(req, res) {
 
     const result = await pool.request().input("DressID", sql.Int, DressID)
       .query(`
-                SELECT 
-                    ID,
-                    Src_Image,
-                    Service_Type,
-                    Service_ID
-                FROM Service_Images
-                WHERE Service_ID = @DressID AND Service_Type = 'Dress'
-            `);
+        SELECT Src_Image ,ID
+        FROM Dress_Images
+        WHERE Dress_ID = @DressID AND Status = 1
+      `);
 
-    res.json(result.recordset);
+    const images = result.recordset.flatMap((row) => {
+      try {
+        return { Path: JSON.parse(row.Src_Image), ID: row.ID };
+      } catch (e) {
+        return [];
+      }
+    });
+
+    res.json(images);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Dress Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowDressImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ حدث خطأ أثناء جلب صور الفستان");
@@ -1464,7 +2260,7 @@ async function AddWeddingDress(req, res) {
   try {
     const pool = await connectDB();
 
-    await pool
+    const result = await pool
       .request()
       .input("Fabric_Type", sql.VarChar, Fabric_Type)
       .input("Size", sql.Int, Size)
@@ -1476,20 +2272,35 @@ async function AddWeddingDress(req, res) {
       .input("Bridal_Veil_Length", sql.Int, Bridal_Veil_Length)
       .input("Bridal_Veil_Fabric_Type", sql.VarChar, Bridal_Veil_Fabric_Type)
       .input("Center_ID", sql.Int, Center_ID).query(`
-                INSERT INTO Wedding_Dress (
-                    Fabric_Type, Size, Type, Rent, Buy,
-                    Rent_Price, Buy_Price,
-                    Bridal_Veil_Length, Bridal_Veil_Fabric_Type,
-                    Center_ID
-                ) VALUES (
-                    @Fabric_Type, @Size, @Type, @Rent, @Buy,
-                    @Rent_Price, @Buy_Price,
-                    @Bridal_Veil_Length, @Bridal_Veil_Fabric_Type,
-                    @Center_ID
-                )
-            `);
+      INSERT INTO Wedding_Dress (
+          Fabric_Type, Size, Type, Rent, Buy,
+          Rent_Price, Buy_Price,
+          Bridal_Veil_Length, Bridal_Veil_Fabric_Type,
+          Center_ID
+      )
+      OUTPUT INSERTED.ID
+      VALUES (
+          @Fabric_Type, @Size, @Type, @Rent, @Buy,
+          @Rent_Price, @Buy_Price,
+          @Bridal_Veil_Length, @Bridal_Veil_Fabric_Type,
+          @Center_ID
+      )
+  `);
 
-    res.send("✔ تم إضافة فستان الزفاف بنجاح");
+    res.send({ ID: result.recordset[0].ID });
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Add")
+      .input("Message", sql.Text, `Add Wedding Dress` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "AddWeddingDress API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء إضافة فستان الزفاف");
@@ -1522,8 +2333,8 @@ async function UpdateWeddingDress(req, res) {
       .input("Fabric_Type", sql.VarChar, Fabric_Type)
       .input("Size", sql.Int, Size)
       .input("Type", sql.VarChar, Type)
-      .input("Rent", sql.Bit, Rent)
-      .input("Buy", sql.Bit, Buy)
+      .input("Rent", sql.Bit, Rent ? 1 : 0)
+      .input("Buy", sql.Bit, Buy ? 1 : 0)
       .input("Rent_Price", sql.Money, Rent_Price)
       .input("Buy_Price", sql.Money, Buy_Price)
       .input("Bridal_Veil_Length", sql.Int, Bridal_Veil_Length)
@@ -1548,6 +2359,19 @@ async function UpdateWeddingDress(req, res) {
       return res.status(404).send("❌ فستان الزفاف غير موجود");
 
     res.send("✔ تم تعديل فستان الزفاف بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Update")
+      .input("Message", sql.Text, `Update Wedding Dress` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "UpdateWeddingDress API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء تعديل فستان الزفاف");
@@ -1561,15 +2385,28 @@ async function DeleteWeddingDress(req, res) {
   try {
     const pool = await connectDB();
 
-    const result = await pool
-      .request()
-      .input("ID", sql.Int, dressID)
-      .query(`DELETE FROM Wedding_Dress WHERE ID = @ID`);
+    const result = await pool.request().input("ID", sql.Int, dressID)
+      .query(`UPDATE Wedding_Dress
+              SET Status = 0
+              WHERE ID = @ID`);
 
     if (result.rowsAffected[0] === 0)
       return res.status(404).send("❌ فستان الزفاف غير موجود");
 
     res.send("✔ تم حذف فستان الزفاف");
+
+     await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Delete")
+      .input("Message", sql.Text, `Delete Wedding Dress` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "DeleteWeddingDress API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء حذف فستان الزفاف");
@@ -1582,23 +2419,38 @@ async function ShowWeddingDress(req, res) {
     const pool = await connectDB();
 
     const result = await pool.request().query(`
-            SELECT 
-                W.ID,
-                W.Fabric_Type,
-                W.Size,
-                W.Type,
-                W.Rent,
-                W.Buy,
-                W.Rent_Price,
-                W.Buy_Price,
-                W.Bridal_Veil_Length,
-                W.Bridal_Veil_Fabric_Type,
-                SC.Name AS Center_Name
-            FROM Wedding_Dress W
-            LEFT JOIN Service_Center SC ON W.Center_ID = SC.ID
-        `);
+      SELECT 
+          W.ID,
+          W.Fabric_Type,
+          W.Size,
+          W.Type,
+          W.Rent,
+          W.Buy,
+          W.Rent_Price,
+          W.Buy_Price,
+          W.Bridal_Veil_Length,
+          W.Bridal_Veil_Fabric_Type,
+          W.Center_ID,
+          SC.Name AS Center_Name
+      FROM Wedding_Dress W
+      LEFT JOIN Services_Centers SC ON W.Center_ID = SC.ID
+      WHERE W.Status = 1
+    `);
 
     res.json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "select")
+      .input("Message", sql.Text, `select Wedding Dress` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowWeddingDress API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء جلب فساتين الزفاف");
@@ -1632,6 +2484,19 @@ async function ShowWeddingDressToServiceCenter(req, res) {
             `);
 
     res.json(result.recordset);
+
+     await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "select")
+      .input("Message", sql.Text, `Show Wedding Dress To Service Center` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowWeddingDressToServiceCenter API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء جلب فساتين الزفاف الخاصة بالمتجر");
@@ -1654,6 +2519,19 @@ async function AddWeddingDressImage(req, res) {
             `);
 
     res.send("✔ تم إضافة صورة فستان زفاف بنجاح");
+
+     await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Insert")
+      .input("Message", sql.Text, `Insert Wedding Dress Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "AddWeddingDressImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء إضافة الصورة");
@@ -1685,6 +2563,19 @@ async function UpdateWeddingDressImage(req, res) {
       return res.status(404).send("❌ الصورة غير موجودة");
 
     res.send("✔ تم تعديل الصورة بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Update")
+      .input("Message", sql.Text, `Update Wedding Dress Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "UpdateWeddingDressImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء تعديل الصورة");
@@ -1707,6 +2598,19 @@ async function DeleteWeddingDressImage(req, res) {
       return res.status(404).send("❌ الصورة غير موجودة");
 
     res.send("✔ تم حذف صورة فستان بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Delete")
+      .input("Message", sql.Text, `Delete Wedding Dress Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "DeleteWeddingDressImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء حذف الصورة");
@@ -1722,16 +2626,33 @@ async function ShowWeddingDressImage(req, res) {
 
     const result = await pool.request().input("DressID", sql.Int, DressID)
       .query(`
-                SELECT 
-                    ID,
-                    Src_Image,
-                    Service_Type,
-                    Service_ID
-                FROM Service_Images
-                WHERE Service_ID = @DressID AND Service_Type = 'Wedding Dress'
-            `);
+        SELECT Src_Image ,ID
+        FROM Wedding_Dress_Images
+        WHERE Wedding_Dress_ID = @DressID AND Status = 1
+      `);
 
-    res.json(result.recordset);
+    const images = result.recordset.flatMap((row) => {
+      try {
+        return { Path: JSON.parse(row.Src_Image), ID: row.ID };
+      } catch (e) {
+        return [];
+      }
+    });
+
+    res.json(images);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Wedding Dress Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowWeddingDressImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ حدث خطأ أثناء جلب صور الفستان");
@@ -1745,7 +2666,7 @@ async function AddWeddingSuit(req, res) {
   try {
     const pool = await connectDB();
 
-    await pool
+    const result = await pool
       .request()
       .input("Fabric_Type", sql.VarChar, Fabric_Type)
       .input("Type", sql.VarChar, Type)
@@ -1755,12 +2676,33 @@ async function AddWeddingSuit(req, res) {
       .input("Center_ID", sql.Int, Center_ID).query(`
                 INSERT INTO Wedding_Suit (
                     Fabric_Type, Type, Color, Price, Size, Center_ID
-                ) VALUES (
+                )
+                OUTPUT INSERTED.*
+                VALUES (
                     @Fabric_Type, @Type, @Color, @Price, @Size, @Center_ID
                 )
             `);
 
-    res.send("✔ تم إضافة بدلة الزفاف بنجاح");
+    const addedSuit = result.recordset[0];
+
+    res.send({
+      message: "✔ تم إضافة بدلة الزفاف بنجاح",
+      suit: addedSuit,
+    });
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Add")
+      .input("Message", sql.Text, `Add Wedding Suit` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "AddWeddingSuit API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء إضافة بدلة الزفاف");
@@ -1800,6 +2742,19 @@ async function UpdateWeddingSuit(req, res) {
       return res.status(404).send("❌ البدلة غير موجودة");
 
     res.send("✔ تم تعديل بدلة الزفاف بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Update")
+      .input("Message", sql.Text, `Update Wedding Suit` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "AddWeddingSuit API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء تعديل بدلة الزفاف");
@@ -1814,13 +2769,28 @@ async function DeleteWeddingSuit(req, res) {
     const pool = await connectDB();
 
     const result = await pool.request().input("ID", sql.Int, suitID).query(`
-                DELETE FROM Wedding_Suit WHERE ID = @ID
+                UPDATE Wedding_Suit
+                SET Status = 0
+                WHERE ID = @ID
             `);
 
     if (result.rowsAffected[0] === 0)
       return res.status(404).send("❌ البدلة غير موجودة");
 
     res.send("✔ تم حذف بدلة الزفاف");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Delete")
+      .input("Message", sql.Text, `Delete Wedding Suit` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "DeleteWeddingSuit API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء حذف بدلة الزفاف");
@@ -1840,12 +2810,27 @@ async function ShowWeddingSuit(req, res) {
                 WS.Color,
                 WS.Price,
                 WS.Size,
-                SC.Name AS Center_Name
+                SC.Name AS Center_ID
             FROM Wedding_Suit WS
-            LEFT JOIN Service_Center SC ON WS.Center_ID = SC.ID
+            LEFT JOIN Services_Centers SC ON WS.Center_ID = SC.ID
+            WHERE WS.Status = 1
         `);
 
     res.json(result.recordset);
+
+     await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Wedding Suit` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowWeddingSuit API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء جلب بدلات الزفاف");
@@ -1875,6 +2860,19 @@ async function ShowWeddingSuitToServiceCenter(req, res) {
             `);
 
     res.json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Show Wedding Suit To Service Center` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowWeddingSuitToServiceCenter API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء جلب بدلات الزفاف الخاصة بالمتجر");
@@ -1897,6 +2895,19 @@ async function AddWeddingSuitImage(req, res) {
             `);
 
     res.send("✔ تم إضافة صورة بدلة زفاف بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Add")
+      .input("Message", sql.Text, `Add Wedding Suit Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "AddWeddingSuitImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء إضافة الصورة");
@@ -1928,6 +2939,19 @@ async function UpdateWeddingSuitImage(req, res) {
       return res.status(404).send("❌ الصورة غير موجودة");
 
     res.send("✔ تم تعديل الصورة بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Update")
+      .input("Message", sql.Text, `Update Wedding Suit Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "UpdateWeddingSuitImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء تعديل الصورة");
@@ -1950,6 +2974,19 @@ async function DeleteWeddingSuitImage(req, res) {
       return res.status(404).send("❌ الصورة غير موجودة");
 
     res.send("✔ تم حذف صورة البدلة بنجاح");
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Delete")
+      .input("Message", sql.Text, `Delete Wedding Suit Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "DeleteWeddingSuitImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+    
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ خطأ أثناء حذف الصورة");
@@ -1964,19 +3001,882 @@ async function ShowWeddingSuitImage(req, res) {
     const pool = await connectDB();
 
     const result = await pool.request().input("SuitID", sql.Int, SuitID).query(`
-                SELECT 
-                    ID,
-                    Src_Image,
-                    Service_Type,
-                    Service_ID
-                FROM Service_Images
-                WHERE Service_ID = @SuitID AND Service_Type = 'Wedding Suit'
-            `);
+        SELECT Src_Image ,ID
+        FROM Wedding_Suit_Images
+        WHERE Wedding_Suit_ID = @SuitID AND Status = 1
+      `);
 
-    res.json(result.recordset);
+    const images = result.recordset.flatMap((row) => {
+      try {
+        return { Path: JSON.parse(row.Src_Image), ID: row.ID };
+      } catch (e) {
+        return [];
+      }
+    });
+
+    res.json(images);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Wedding Suit Image` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "ShowWeddingSuitImage API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
   } catch (err) {
     console.error(err);
     res.status(500).send("❌ حدث خطأ أثناء جلب صور البدلة");
+  }
+}
+
+// Home Page Controllers - Car, Flower, Hair Models, Shoes, Accessories, Dress, Wedding Dress, Wedding Suit
+
+async function Get3Cars(req, res) {
+  try {
+    const pool = await connectDB();
+
+    const result = await pool.request().query(`
+      WITH RankedCars AS (
+        SELECT
+          C.ID,
+          C.Name,
+          C.[Number],
+          C.Color,
+          C.Price,
+          SC.Name AS Center_Name,
+          CI.Src_Image AS Image,
+          ROW_NUMBER() OVER (
+            PARTITION BY C.ID
+            ORDER BY CI.ID
+          ) AS rn
+        FROM Cars C
+        LEFT JOIN Services_Centers SC 
+          ON C.Center_ID = SC.ID
+        LEFT JOIN Cars_Images CI 
+          ON C.ID = CI.Car_ID
+        WHERE C.Status = 1
+      )
+      SELECT *
+      FROM RankedCars
+      WHERE rn = 1
+      ORDER BY Price ASC
+    `);
+
+    res.status(200).json(result.recordset.slice(0, 3));
+  } catch (err) {
+    console.error("SQL ERROR 🔥:", err);
+    res.status(500).json({
+      message: "❌ خطأ أثناء جلب السيارات",
+      error: err.message,
+    });
+  }
+}
+
+async function Get3Accessories(req, res) {
+  try {
+    const pool = await connectDB();
+
+    const result = await pool.request().query(`
+      WITH RankedAccessories AS (
+        SELECT
+          A.ID,
+          A.Type,
+          A.Pieces,
+          A.Price,
+          SC.Name AS Center_Name,
+          AI.Src_Image AS Image,
+          ROW_NUMBER() OVER (
+            PARTITION BY A.ID
+            ORDER BY AI.ID
+          ) AS rn
+        FROM Accessories A
+        LEFT JOIN Services_Centers SC
+          ON A.Center_ID = SC.ID
+        LEFT JOIN Accessories_Images AI
+          ON A.ID = AI.Accessory_ID
+        WHERE A.Status = 1
+      )
+      SELECT *
+      FROM RankedAccessories
+      WHERE rn = 1
+      ORDER BY Price ASC
+    `);
+
+    res.status(200).json(result.recordset.slice(0, 3));
+  } catch (err) {
+    console.error("SQL ERROR 🔥:", err);
+    res.status(500).json({
+      message: "❌ خطأ أثناء جلب الإكسسوارات",
+      error: err.message,
+    });
+  }
+}
+
+async function Get3Shoes(req, res) {
+  try {
+    const pool = await connectDB();
+
+    const result = await pool.request().query(`
+      WITH RankedShoes AS (
+        SELECT
+          S.ID,
+          S.Type,
+          S.Color,
+          S.Size,
+          S.Price,
+          SC.Name AS Center_Name,
+          SI.Src_Image AS Image,
+          ROW_NUMBER() OVER (
+            PARTITION BY S.ID
+            ORDER BY SI.ID
+          ) AS rn
+        FROM Shoes S
+        LEFT JOIN Services_Centers SC
+          ON S.Center_ID = SC.ID
+        LEFT JOIN Shoes_Images SI
+          ON S.ID = SI.Shoes_ID
+        WHERE S.Status = 1
+      )
+      SELECT *
+      FROM RankedShoes
+      WHERE rn = 1
+      ORDER BY Price ASC
+    `);
+
+    res.status(200).json(result.recordset.slice(0, 3));
+  } catch (err) {
+    console.error("SQL ERROR 🔥:", err);
+    res.status(500).json({
+      message: "❌ خطأ أثناء جلب بيانات الأحذية",
+      error: err.message,
+    });
+  }
+}
+
+async function Get3Dresses(req, res) {
+  try {
+    const pool = await connectDB();
+
+    const result = await pool.request().query(`
+      WITH RankedDresses AS (
+        SELECT
+          D.ID,
+          D.Fabric_Type,
+          D.Size,
+          CASE WHEN D.Rent = 1 THEN 'Yes' ELSE 'No' END AS Rent,
+          CASE WHEN D.Buy = 1 THEN 'Yes' ELSE 'No' END AS Buy,
+          D.Rent_Price,
+          D.Buy_Price,
+          D.Color,
+          D.Length,
+          SC.Name AS Center_Name,
+          DI.Src_Image AS Image,
+          ROW_NUMBER() OVER (
+            PARTITION BY D.ID
+            ORDER BY DI.ID
+          ) AS rn
+        FROM Dress D
+        LEFT JOIN Services_Centers SC
+          ON D.Center_ID = SC.ID
+        LEFT JOIN Dress_Images DI
+          ON D.ID = DI.Dress_ID
+        WHERE D.Status = 1
+      )
+      SELECT *
+      FROM RankedDresses
+      WHERE rn = 1
+      ORDER BY Rent_Price ASC
+    `);
+
+    res.status(200).json(result.recordset.slice(0, 3));
+  } catch (err) {
+    console.error("SQL ERROR 🔥:", err);
+    res.status(500).json({
+      message: "❌ خطأ أثناء جلب بيانات الفساتين",
+      error: err.message,
+    });
+  }
+}
+
+// Full page controllers
+
+async function GetCars(req, res) {
+  try {
+    const pool = await connectDB();
+
+    const result = await pool.request().query(`
+      WITH RankedCars AS (
+        SELECT
+          C.ID,
+          C.Name,
+          C.[Number],
+          C.Color,
+          C.Price,
+          SC.Name AS Center_Name,
+          CI.Src_Image AS Image,
+          ROW_NUMBER() OVER (
+            PARTITION BY C.ID
+            ORDER BY CI.ID
+          ) AS rn
+        FROM Cars C
+        LEFT JOIN Services_Centers SC 
+          ON C.Center_ID = SC.ID
+        LEFT JOIN Cars_Images CI 
+          ON C.ID = CI.Car_ID
+        WHERE C.Status = 1
+      )
+      SELECT *
+      FROM RankedCars
+      WHERE rn = 1
+      ORDER BY Price ASC
+    `);
+
+    res.status(200).json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Cars` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "GetCars API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
+  } catch (err) {
+    console.error("SQL ERROR 🔥:", err);
+    res.status(500).json({
+      message: "❌ خطأ أثناء جلب السيارات",
+      error: err.message,
+    });
+  }
+}
+
+async function GetAccessories(req, res) {
+  try {
+    const pool = await connectDB();
+
+    const result = await pool.request().query(`
+      WITH RankedAccessories AS (
+        SELECT
+          A.ID,
+          A.Type,
+          A.Pieces,
+          A.Price,
+          SC.Name AS Center_Name,
+          AI.Src_Image AS Image,
+          ROW_NUMBER() OVER (
+            PARTITION BY A.ID
+            ORDER BY AI.ID
+          ) AS rn
+        FROM Accessories A
+        LEFT JOIN Services_Centers SC
+          ON A.Center_ID = SC.ID
+        LEFT JOIN Accessories_Images AI
+          ON A.ID = AI.Accessory_ID
+        WHERE A.Status = 1
+      )
+      SELECT *
+      FROM RankedAccessories
+      WHERE rn = 1
+      ORDER BY Price ASC
+    `);
+
+    res.status(200).json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Accessories` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "GetAccessories API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+  } catch (err) {
+    console.error("SQL ERROR 🔥:", err);
+    res.status(500).json({
+      message: "❌ خطأ أثناء جلب الإكسسوارات",
+      error: err.message,
+    });
+  }
+}
+
+async function GetShoes(req, res) {
+  try {
+    const pool = await connectDB();
+
+    const result = await pool.request().query(`
+      WITH RankedShoes AS (
+        SELECT
+          S.ID,
+          S.Type,
+          S.Color,
+          S.Size,
+          S.Price,
+          SC.Name AS Center_Name,
+          SI.Src_Image AS Image,
+          ROW_NUMBER() OVER (
+            PARTITION BY S.ID
+            ORDER BY SI.ID
+          ) AS rn
+        FROM Shoes S
+        LEFT JOIN Services_Centers SC
+          ON S.Center_ID = SC.ID
+        LEFT JOIN Shoes_Images SI
+          ON S.ID = SI.Shoes_ID
+        WHERE S.Status = 1
+      )
+      SELECT *
+      FROM RankedShoes
+      WHERE rn = 1
+      ORDER BY Price ASC
+    `);
+
+    res.status(200).json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Shoes` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "GetShoes API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
+  } catch (err) {
+    console.error("SQL ERROR 🔥:", err);
+    res.status(500).json({
+      message: "❌ خطأ أثناء جلب بيانات الأحذية",
+      error: err.message,
+    });
+  }
+}
+
+async function GetDresses(req, res) {
+  try {
+    const pool = await connectDB();
+
+    const result = await pool.request().query(`
+      WITH RankedDresses AS (
+        SELECT
+          D.ID,
+          D.Fabric_Type,
+          D.Size,
+          CASE WHEN D.Rent = 1 THEN 'Yes' ELSE 'No' END AS Rent,
+          CASE WHEN D.Buy = 1 THEN 'Yes' ELSE 'No' END AS Buy,
+          D.Rent_Price,
+          D.Buy_Price,
+          D.Color,
+          D.Length,
+          SC.Name AS Center_Name,
+          DI.Src_Image AS Image,
+          ROW_NUMBER() OVER (
+            PARTITION BY D.ID
+            ORDER BY DI.ID
+          ) AS rn
+        FROM Dress D
+        LEFT JOIN Services_Centers SC
+          ON D.Center_ID = SC.ID
+        LEFT JOIN Dress_Images DI
+          ON D.ID = DI.Dress_ID
+        WHERE D.Status = 1
+      )
+      SELECT *
+      FROM RankedDresses
+      WHERE rn = 1
+      ORDER BY Rent_Price ASC
+    `);
+
+    res.status(200).json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Dress` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "GetDress API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
+  } catch (err) {
+    console.error("SQL ERROR 🔥:", err);
+    res.status(500).json({
+      message: "❌ خطأ أثناء جلب بيانات الفساتين",
+      error: err.message,
+    });
+  }
+}
+
+async function GetCarsByCenterId(req, res) {
+  const { centerID } = req.params;
+  try {
+    const pool = await connectDB();
+
+    const result = await pool.request().input("centerID", centerID).query(`
+        WITH RankedCars AS (
+          SELECT
+            C.ID,
+            C.Name,
+            C.[Number],
+            C.Color,
+            C.Price,
+            SC.Name AS Center_Name,
+            CI.Src_Image AS Image,
+            ROW_NUMBER() OVER (
+              PARTITION BY C.ID
+              ORDER BY CI.ID
+            ) AS rn
+          FROM Cars C
+          LEFT JOIN Services_Centers SC 
+            ON C.Center_ID = SC.ID
+          LEFT JOIN Cars_Images CI 
+            ON C.ID = CI.Car_ID
+          WHERE C.Status = 1
+            AND C.Center_ID = @centerID
+        )
+        SELECT *
+        FROM RankedCars
+        WHERE rn = 1
+        ORDER BY Price ASC
+      `);
+
+    res.status(200).json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Cars By Center ID` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "GetCarsByCenterId API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
+  } catch (err) {
+    console.error("SQL ERROR 🔥:", err);
+    res.status(500).json({
+      message: "❌ خطأ أثناء جلب السيارات",
+      error: err.message,
+    });
+  }
+}
+
+async function GetSalonsByCenterId(req, res) {
+  const { centerID } = req.params;
+  try {
+    const pool = await connectDB();
+
+    const result = await pool.request().input("centerID", centerID).query(`
+      WITH RankedHairModels AS (
+        SELECT
+          H.ID,
+          H.Name,
+          H.Type,
+          H.Price,
+          SC.Name AS Center_Name,
+          HI.Src_Image AS Image,
+          ROW_NUMBER() OVER (
+            PARTITION BY H.ID
+            ORDER BY HI.ID
+          ) AS rn
+        FROM Hair_Models H
+        LEFT JOIN Services_Centers SC
+          ON H.Center_ID = SC.ID
+        LEFT JOIN Hair_Models_Images HI
+          ON H.ID = HI.Hair_Model_ID
+        WHERE H.Status = 1
+        AND H.Center_ID = @centerID
+      )
+      SELECT *
+      FROM RankedHairModels
+      WHERE rn = 1
+      ORDER BY Price ASC
+    `);
+
+    res.status(200).json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select salons By Center ID` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "GetSalonsByCenterId API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
+  } catch (err) {
+    console.error("SQL ERROR 🔥:", err);
+    res.status(500).json({
+      message: "❌ خطأ أثناء جلب تسريحات الشعر",
+      error: err.message,
+    });
+  }
+}
+
+async function GetAccessoriesByCenterId(req, res) {
+  const { centerID } = req.params;
+  try {
+    const pool = await connectDB();
+
+    const result = await pool.request().input("centerID", centerID).query(`
+      WITH RankedAccessories AS (
+        SELECT
+          A.ID,
+          A.Type,
+          A.Pieces,
+          A.Price,
+          SC.Name AS Center_Name,
+          AI.Src_Image AS Image,
+          ROW_NUMBER() OVER (
+            PARTITION BY A.ID
+            ORDER BY AI.ID
+          ) AS rn
+        FROM Accessories A
+        LEFT JOIN Services_Centers SC
+          ON A.Center_ID = SC.ID
+        LEFT JOIN Accessories_Images AI
+          ON A.ID = AI.Accessory_ID
+        WHERE A.Status = 1
+        AND A.Center_ID = @centerID
+      )
+      SELECT *
+      FROM RankedAccessories
+      WHERE rn = 1
+      ORDER BY Price ASC
+    `);
+
+    res.status(200).json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Accessories By Center ID` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "GetAccessoriesByCenterId API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
+  } catch (err) {
+    console.error("SQL ERROR 🔥:", err);
+    res.status(500).json({
+      message: "❌ خطأ أثناء جلب الإكسسوارات",
+      error: err.message,
+    });
+  }
+}
+
+async function GetShoesByCenterId(req, res) {
+  const { centerID } = req.params;
+  try {
+    const pool = await connectDB();
+
+    const result = await pool.request().input("centerID", centerID).query(`
+      WITH RankedShoes AS (
+        SELECT
+          S.ID,
+          S.Type,
+          S.Color,
+          S.Size,
+          S.Price,
+          SC.Name AS Center_Name,
+          SI.Src_Image AS Image,
+          ROW_NUMBER() OVER (
+            PARTITION BY S.ID
+            ORDER BY SI.ID
+          ) AS rn
+        FROM Shoes S
+        LEFT JOIN Services_Centers SC
+          ON S.Center_ID = SC.ID
+        LEFT JOIN Shoes_Images SI
+          ON S.ID = SI.Shoes_ID
+        WHERE S.Status = 1
+        AND S.Center_ID = @centerID
+      )
+      SELECT *
+      FROM RankedShoes
+      WHERE rn = 1
+      ORDER BY Price ASC
+    `);
+
+    res.status(200).json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Shoes By Center ID` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "GetShoesByCenterId API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
+  } catch (err) {
+    console.error("SQL ERROR 🔥:", err);
+    res.status(500).json({
+      message: "❌ خطأ أثناء جلب بيانات الأحذية",
+      error: err.message,
+    });
+  }
+}
+
+async function GetDressesByCenterId(req, res) {
+  const { centerID } = req.params;
+  try {
+    const pool = await connectDB();
+
+    const result = await pool.request().input("centerID", centerID).query(`
+      WITH RankedDresses AS (
+        SELECT
+          D.ID,
+          D.Fabric_Type,
+          D.Size,
+          CASE WHEN D.Rent = 1 THEN 'Yes' ELSE 'No' END AS Rent,
+          CASE WHEN D.Buy = 1 THEN 'Yes' ELSE 'No' END AS Buy,
+          D.Rent_Price,
+          D.Buy_Price,
+          D.Color,
+          D.Length,
+          SC.Name AS Center_Name,
+          DI.Src_Image AS Image,
+          ROW_NUMBER() OVER (
+            PARTITION BY D.ID
+            ORDER BY DI.ID
+          ) AS rn
+        FROM Dress D
+        LEFT JOIN Services_Centers SC
+          ON D.Center_ID = SC.ID
+        LEFT JOIN Dress_Images DI
+          ON D.ID = DI.Dress_ID
+        WHERE D.Status = 1
+        AND D.Center_ID = @centerID
+      )
+      SELECT *
+      FROM RankedDresses
+      WHERE rn = 1
+      ORDER BY Rent_Price ASC
+    `);
+
+    res.status(200).json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Dress By Center ID` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "GetDressByCenterId API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
+
+  } catch (err) {
+    console.error("SQL ERROR 🔥:", err);
+    res.status(500).json({
+      message: "❌ خطأ أثناء جلب بيانات الفساتين",
+      error: err.message,
+    });
+  }
+}
+
+async function GetWeddingDressesByCenterId(req, res) {
+  const { centerID } = req.params;
+  try {
+    const pool = await connectDB();
+
+    const result = await pool.request().input("centerID", centerID).query(`
+      WITH RankedWeddingDresses AS (
+        SELECT
+          W.ID,
+          W.Fabric_Type,
+          W.Size,
+          W.Type,
+          CASE WHEN W.Rent = 1 THEN 'Yes' ELSE 'No' END AS Rent,
+          CASE WHEN W.Buy = 1 THEN 'Yes' ELSE 'No' END AS Buy,
+          W.Rent_Price,
+          W.Buy_Price,
+          W.Bridal_Veil_Length,
+          W.Bridal_Veil_Fabric_Type,
+          SC.Name AS Center_Name,
+          WI.Src_Image AS Image,
+          ROW_NUMBER() OVER (
+            PARTITION BY W.ID
+            ORDER BY WI.ID
+          ) AS rn
+        FROM Wedding_Dress W
+        LEFT JOIN Services_Centers SC
+          ON W.Center_ID = SC.ID
+        LEFT JOIN Wedding_Dress_Images WI
+          ON W.ID = WI.Wedding_Dress_ID
+        WHERE W.Status = 1
+        AND W.Center_ID = @centerID
+      )
+      SELECT *
+      FROM RankedWeddingDresses
+      WHERE rn = 1
+      ORDER BY Rent_Price ASC
+    `);
+
+    res.status(200).json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Wedding Dress By Center ID` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "GetWeddingDressByCenterId API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
+  } catch (err) {
+    console.error("SQL ERROR 🔥:", err);
+    res.status(500).json({
+      message: "❌ خطأ أثناء جلب فساتين الزفاف",
+      error: err.message,
+    });
+  }
+}
+
+async function GetWeddingSuitsByCenterId(req, res) {
+  const { centerID } = req.params;
+  try {
+    const pool = await connectDB();
+
+    const result = await pool.request().input("centerID", centerID).query(`
+      WITH RankedWeddingSuits AS (
+        SELECT
+          WS.ID,
+          WS.Fabric_Type,
+          WS.Type,
+          WS.Color,
+          WS.Price,
+          WS.Size,
+          SC.Name AS Center_Name,
+          WSI.Src_Image AS Image,
+          ROW_NUMBER() OVER (
+            PARTITION BY WS.ID
+            ORDER BY WSI.ID
+          ) AS rn
+        FROM Wedding_Suit WS
+        LEFT JOIN Services_Centers SC
+          ON WS.Center_ID = SC.ID
+        LEFT JOIN Wedding_Suit_Images WSI
+          ON WS.ID = WSI.Wedding_Suit_ID
+        WHERE WS.Status = 1
+        AND WS.Center_ID = @centerID
+      )
+      SELECT *
+      FROM RankedWeddingSuits
+      WHERE rn = 1
+      ORDER BY Price ASC
+    `);
+
+    res.status(200).json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Wedding Suit By Center ID` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "GetWeddingSuitByCenterId API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
+  } catch (err) {
+    console.error("SQL ERROR 🔥:", err);
+    res.status(500).json({
+      message: "❌ خطأ أثناء جلب بدلات الزفاف",
+      error: err.message,
+    });
+  }
+}
+
+async function GetFlowersByCenterId(req, res) {
+  const { centerID } = req.params;
+  try {
+    const pool = await connectDB();
+
+    const result = await pool.request().input("centerID", centerID).query(`
+      WITH RankedFlowers AS (
+        SELECT
+          F.ID,
+          F.Name,
+          F.Type,
+          F.Color,
+          F.Price,
+          SC.Name AS Center_Name,
+          FI.Src_Image AS Image,
+          ROW_NUMBER() OVER (
+            PARTITION BY F.ID
+            ORDER BY FI.ID
+          ) AS rn
+        FROM Flowers F
+        LEFT JOIN Services_Centers SC
+          ON F.Center_ID = SC.ID
+        LEFT JOIN Flowers_Images FI
+          ON F.ID = FI.Flower_ID
+        WHERE F.Status = 1
+        AND F.Center_ID = @centerID
+      )
+      SELECT *
+      FROM RankedFlowers
+      WHERE rn = 1
+      ORDER BY Price ASC
+    `);
+
+    res.status(200).json(result.recordset);
+
+    await pool
+      .request()
+      .input("Event_Time", sql.DateTime, new Date())
+      .input("Event_Type", sql.VarChar, "Select")
+      .input("Message", sql.Text, `Select Flower By Center ID` )
+      .input("UserID", sql.Int, Log_ID || null)
+      .input("Source", sql.VarChar, "GetFlowerByCenterId API")
+      .query(`
+        INSERT INTO Logs (Event_Time, Event_Type, Message, UserID, Source)
+        VALUES (@Event_Time, @Event_Type, @Message, @UserID, @Source)
+      `);
+
+  } catch (err) {
+    console.error("SQL ERROR 🔥:", err);
+    res.status(500).json({
+      message: "❌ خطأ أثناء جلب الباقات",
+      error: err.message,
+    });
   }
 }
 
@@ -2068,4 +3968,24 @@ module.exports = {
   UpdateWeddingSuitImage,
   DeleteWeddingSuitImage,
   ShowWeddingSuitImage,
+
+  Get3Cars,
+  Get3Accessories,
+  Get3Shoes,
+  Get3Dresses,
+
+  GetCars,
+  GetAccessories,
+  GetShoes,
+  GetDresses,
+
+  GetCarsByCenterId,
+  GetSalonsByCenterId,
+  GetAccessoriesByCenterId,
+  GetShoesByCenterId,
+  GetDressesByCenterId,
+  GetWeddingDressesByCenterId,
+  GetWeddingSuitsByCenterId,
+  GetFlowersByCenterId,
+  GetLogID,
 };
